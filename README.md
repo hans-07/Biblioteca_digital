@@ -1,15 +1,8 @@
 cuentas 
-
-administrador-341106@biblioteca.example
-contraseña: BibliotecaLocal!2026
-
-Bibliotecario
-Correo: bibliotecario-da666c@biblioteca.example
-contraseña: 
-
-Estudiante
-Correo: estudiante-759fcb@biblioteca.example
-contraseña: 
+| Perfil | Correo | Contraseña |
+| Estudiante | `estudiante@biblioteca.example` | `AlumnoAula!2026` |
+| Bibliotecario | `bibliotecario@biblioteca.example` | `BibliotecaMesa!2026` |
+| Administrador | `administrador@biblioteca.example` | `AdminPanel!2026` |
 
 
 iniciar html: npm.cmd start
