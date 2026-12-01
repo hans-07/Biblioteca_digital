@@ -3,3 +3,4 @@ node_modules/
 .firebase/
 .env*
 *service-account*.json
+demo-local.accounts.json
