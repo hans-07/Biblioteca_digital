@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Biblioteca digital | INACAP</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="importmap">
+    { "imports": {
+      "firebase/app": "./vendor/firebase-app.js",
+      "firebase/auth": "./vendor/firebase-auth.js",
+      "firebase/firestore": "./vendor/firebase-firestore.js"
+    } }
+  </script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main id="login" class="login">
+    <section class="brand" aria-label="Biblioteca digital de INACAP">
+      <strong>INACAP</strong>
+      <p>Biblioteca digital</p>
+    </section>
+    <section class="access">
+      <form id="access-form">
+        <h1>Iniciar sesión</h1>
+        <p class="subtle">Ingrese con su cuenta institucional</p>
+        <label>Correo institucional
+          <input type="email" name="email" placeholder="estudiante@biblioteca.example" autocomplete="username" required>
+        </label>
+        <label>Contraseña
+          <input type="password" name="password" placeholder="••••••••••" autocomplete="current-password" required>
+        </label>
+        <div class="access-actions">
+          <button type="submit" name="profile" value="student" disabled>Ingresar como Estudiante</button>
+          <button type="submit" name="profile" value="librarian" disabled>Ingresar como Bibliotecario</button>
+          <button type="submit" name="profile" value="admin" disabled>Ingresar como Administrador</button>
+        </div>
+        <button type="button" id="recover-password" class="text-button" disabled>Restablecer contraseña</button>
+        <p id="login-status" class="subtle" role="status">Conectando con Firebase…</p>
+      </form>
+      <noscript>Activa JavaScript para acceder a la biblioteca.</noscript>
+    </section>
+  </main>
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar">
+      <div class="identity"><strong>INACAP</strong><span>Biblioteca digital</span></div>
+      <nav id="nav" aria-label="Menú principal"></nav>
+      <button class="signout" id="signout">Cerrar sesión</button>
+    </aside>
+    <main id="panel" class="panel">
+      <header><h1 id="page-title" tabindex="-1"></h1><p id="page-note" class="subtle"></p></header>
+      <p id="status" role="status" hidden></p>
+      <section id="content" aria-label="Contenido de la vista"></section>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <form id="dialog-form">
+      <h2 id="dialog-title"></h2>
+      <div id="dialog-body"></div>
+      <p id="dialog-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="neutral" id="dialog-cancel">Cancelar</button>
+        <button id="dialog-ok" class="success">Aceptar</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

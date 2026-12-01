@@ -1,0 +1,134 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // profiles/{uid}: name, role, enabled. Authentication records are managed separately.
+    // books/{isbn}: metadata, inventory, archived, and the last inventory movement.
+    // orders/{uid}~{isbn}: latest request and circulation state for this user/title.
+    function profile(uid) { return /databases/$(db)/documents/profiles/$(uid); }
+    function book(isbn) { return /databases/$(db)/documents/books/$(isbn); }
+    function order(id) { return /databases/$(db)/documents/orders/$(id); }
+    function role(name) {
+      return request.auth != null && get(profile(request.auth.uid)).data.enabled == true
+        && get(profile(request.auth.uid)).data.role == name;
+    }
+    function student() { return role('student'); }
+    function librarian() { return role('librarian'); }
+    function admin() { return role('admin'); }
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function validUid(uid) { return uid is string && uid.matches('^[A-Za-z0-9_-]{1,128}$'); }
+    function validIsbn(id) { return id is string && id.matches('^([0-9]{9}[0-9X]|[0-9]{13})$'); }
+    function fields(data, keys) { return data.keys().hasAll(keys) && data.keys().hasOnly(keys); }
+    function changed(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function label(value, max) { return value is string && value.size() > 0 && value.size() <= max; }
+    function bounded() { return request.query.limit <= 100; }
+
+    function validProfile(id, data) {
+      return validUid(id) && fields(data, ['name', 'role', 'enabled'])
+        && label(data.name, 100) && data.role in ['student', 'librarian'] && data.enabled is bool;
+    }
+    match /profiles/{id} {
+      allow get: if owner(id) || admin();
+      allow list: if admin() && bounded();
+      allow create: if admin() && !owner(id) && validProfile(id, request.resource.data);
+      allow update: if admin() && !owner(id) && resource.data.role in ['student', 'librarian']
+        && validProfile(id, request.resource.data);
+    }
+
+    function validBook(id, data) {
+      return validIsbn(id) && fields(data, ['title','author','total','available','archived','lastOrder','movedAt'])
+        && label(data.title, 160) && label(data.author, 120)
+        && data.total is int && data.total >= 0 && data.total <= 500
+        && data.available is int && data.available >= 0 && data.available <= data.total
+        && data.archived is bool && (!data.archived || data.total == data.available)
+        && data.lastOrder is string && data.lastOrder.size() <= 142
+        && (data.movedAt == null || data.movedAt is timestamp);
+    }
+    function stockMove(id) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let previous = get(order(after.lastOrder)).data;
+      let next = getAfter(order(after.lastOrder)).data;
+      return changed(['available','lastOrder','movedAt']) && after.movedAt == request.time
+        && next.uid == previous.uid && next.isbn == id && previous.isbn == id
+        && next.changedAt == request.time && next.changedAt != previous.changedAt
+        && (((previous.state in ['requested','reserved']) && next.state == 'active'
+          && !before.archived && after.available == before.available - 1)
+        || (previous.state == 'active' && next.state == 'returned'
+          && after.available == before.available + 1));
+    }
+    match /books/{id} {
+      allow get: if librarian() || admin() || (student() && resource.data.archived == false);
+      allow list: if bounded() && (librarian() || admin() || (student() && resource.data.archived == false));
+      allow create: if librarian() && validBook(id, request.resource.data)
+        && !request.resource.data.archived && request.resource.data.available == request.resource.data.total
+        && request.resource.data.lastOrder == '' && request.resource.data.movedAt == null;
+      allow update: if librarian() && validBook(id, request.resource.data)
+        && ((changed(['title','author','total','available','archived'])
+            && request.resource.data.total - request.resource.data.available == resource.data.total - resource.data.available)
+          || stockMove(id));
+    }
+
+    function orderShape(id, data) {
+      return fields(data, ['uid','isbn','state','requestedAt','changedAt','approvedAt','returnedAt','daysLate','fine','paidAt','handledBy'])
+        && validUid(data.uid) && validIsbn(data.isbn) && id == data.uid + '~' + data.isbn
+        && data.requestedAt is timestamp && data.changedAt == request.time
+        && (data.approvedAt == null || data.approvedAt is timestamp)
+        && (data.returnedAt == null || data.returnedAt is timestamp)
+        && (data.paidAt == null || data.paidAt is timestamp)
+        && data.daysLate is int && data.daysLate >= 0 && data.daysLate <= 4000000
+        && data.fine is int && data.fine == data.daysLate * 500
+        && (data.handledBy == '' || validUid(data.handledBy));
+    }
+    function newRequest(data) {
+      let item = get(book(data.isbn)).data;
+      return student() && owner(data.uid) && !item.archived
+        && ((data.state == 'requested' && item.available > 0) || (data.state == 'reserved' && item.available == 0))
+        && data.requestedAt == request.time && data.approvedAt == null && data.returnedAt == null
+        && data.daysLate == 0 && data.paidAt == null && data.handledBy == '';
+    }
+    function bookMove(id, isbn, delta) {
+      let before = get(book(isbn)).data;
+      let after = getAfter(book(isbn)).data;
+      return after.lastOrder == id && after.movedAt == request.time && after.movedAt != before.movedAt
+        && after.available == before.available + delta && !before.archived && !after.archived;
+    }
+    function fineMatchesClock(approval, days) {
+      return (days == 0 && request.time <= approval + duration.value(14, 'd'))
+        || (days > 0 && request.time > approval + duration.value(13 + days, 'd')
+          && request.time <= approval + duration.value(14 + days, 'd'));
+    }
+    function staffTransition(id) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return librarian() && after.handledBy == request.auth.uid && (
+        (before.state in ['requested','reserved'] && after.state == 'active'
+          && changed(['state','changedAt','handledBy','approvedAt']) && after.approvedAt == request.time
+          && get(profile(before.uid)).data.enabled == true && get(profile(before.uid)).data.role == 'student'
+          && bookMove(id, after.isbn, -1))
+        || (before.state in ['requested','reserved'] && after.state == 'rejected'
+          && changed(['state','changedAt','handledBy']))
+        || (before.state == 'active' && after.state == 'returned'
+          && changed(['state','changedAt','handledBy','returnedAt','daysLate','fine'])
+          && after.returnedAt == request.time && fineMatchesClock(before.approvedAt, after.daysLate)
+          && bookMove(id, after.isbn, 1))
+        || (before.state == 'returned' && after.state == 'returned' && before.fine > 0 && before.paidAt == null
+          && changed(['changedAt','handledBy','paidAt']) && after.paidAt == request.time)
+      );
+    }
+    match /orders/{id} {
+      // A direct get of an unused pair supports the first request transaction.
+      allow get: if librarian() || admin()
+        || (student() && validUid(request.auth.uid) && id.matches('^' + request.auth.uid + '~([0-9]{9}[0-9X]|[0-9]{13})$'));
+      allow list: if bounded() && (librarian() || admin() || (student() && owner(resource.data.uid)));
+      allow create: if orderShape(id, request.resource.data) && newRequest(request.resource.data);
+      allow update: if orderShape(id, request.resource.data)
+        && (staffTransition(id)
+          || (student() && owner(resource.data.uid)
+            && ((resource.data.state in ['requested','reserved'] && request.resource.data.state == 'cancelled'
+                && changed(['state','changedAt']))
+              || ((resource.data.state in ['cancelled','rejected']
+                  || (resource.data.state == 'returned' && (resource.data.fine == 0 || resource.data.paidAt != null)))
+                && newRequest(request.resource.data)))));
+    }
+  }
+}
